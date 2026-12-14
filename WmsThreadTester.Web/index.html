@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WMS 线程控制测试台</title>
+<style>
+  :root { --bg:#f5f7fa; --card:#fff; --line:#e3e8ef; --text:#1f2329; --muted:#6b7280;
+          --blue:#2f6fed; --green:#16a34a; --red:#dc2626; --amber:#d97706; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+         background:var(--bg); color:var(--text); }
+  header { background:var(--blue); color:#fff; padding:12px 20px; font-size:18px; font-weight:600; }
+  .wrap { padding:16px 20px; max-width:1200px; margin:0 auto; }
+  .toolbar { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:12px; }
+  button { cursor:pointer; border:1px solid var(--line); background:var(--card); color:var(--text);
+           padding:7px 14px; border-radius:6px; font-size:13px; }
+  button:hover { border-color:var(--blue); color:var(--blue); }
+  button.primary { background:var(--blue); color:#fff; border-color:var(--blue); }
+  button.danger:hover { border-color:var(--red); color:var(--red); }
+  #status { color:var(--muted); font-size:13px; margin-left:auto; }
+  .add-form { background:var(--card); border:1px solid var(--line); border-radius:8px;
+              padding:12px; margin-bottom:12px; display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .add-form input, .add-form select { padding:6px 8px; border:1px solid var(--line); border-radius:6px; font-size:13px; }
+  table { width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--line);
+          border-radius:8px; overflow:hidden; font-size:13px; }
+  th, td { padding:9px 10px; text-align:left; border-bottom:1px solid var(--line); }
+  th { background:#eef2f7; font-weight:600; }
+  tbody tr { cursor:pointer; }
+  tbody tr:hover { background:#f0f6ff; }
+  tbody tr.sel { background:#e0ecff; }
+  .st { font-weight:600; }
+  .st.RUNNING { color:var(--green); }
+  .st.STOPPED { color:var(--muted); }
+  .ops button { padding:4px 9px; margin-right:4px; font-size:12px; }
+  .log-head { margin:18px 0 6px; font-size:14px; }
+  pre#log { background:#0f172a; color:#d6e2ff; padding:12px; border-radius:8px; max-height:280px;
+            overflow:auto; font-size:12px; line-height:1.5; white-space:pre-wrap; word-break:break-all; }
+</style>
+</head>
+<body>
+<header>WMS 线程控制测试台（C# · 网页报表）</header>
+<div class="wrap">
+  <div class="toolbar">
+    <button class="primary" onclick="startAll()">全部启动</button>
+    <button onclick="stopAll()">全部停止</button>
+    <button onclick="toggleAdd()">＋ 新增线程</button>
+    <button onclick="loadJobs()">刷新</button>
+    <span id="status"></span>
+  </div>
+
+  <div id="addForm" class="add-form" style="display:none">
+    jobKey <input id="a_key" placeholder="唯一标识">
+    jobName <input id="a_name" placeholder="名称">
+    类型 <select id="a_type"><option value="Detection">Detection（检测线程）</option><option value="Process">Process（常驻进程）</option></select>
+    command <input id="a_cmd" size="34" placeholder="外部命令，可空">
+    间隔(秒) <input id="a_int" value="5" size="4">
+    <button class="primary" onclick="addJob()">确定</button>
+    <button onclick="toggleAdd()">取消</button>
+  </div>
+
+  <table id="grid">
+    <thead><tr>
+      <th>KEY</th><th>NAME</th><th>TYPE</th><th>STATUS</th><th>PID</th>
+      <th>RUNS</th><th>ERR</th><th>LAST</th><th>START</th><th>操作</th>
+    </tr></thead>
+    <tbody></tbody>
+  </table>
+
+  <div class="log-head">运行日志 <span id="logKey" style="color:var(--muted)"></span></div>
+  <pre id="log">（点表格某一行查看该线程日志）</pre>
+</div>
+
+<script>
+let selected = null;
+
+function esc(s){ return (s==null?'':String(s)).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+async function loadJobs(){
+  try {
+    const r = await fetch('/api/jobs'); const data = await r.json();
+    const tb = document.querySelector('#grid tbody'); tb.innerHTML='';
+    data.forEach(j=>{
+      const tr = document.createElement('tr');
+      if (j.jobKey===selected) tr.className='sel';
+      tr.innerHTML =
+        `<td>${esc(j.jobKey)}</td>`+
+        `<td>${esc(j.jobName)}</td>`+
+        `<td>${esc(j.jobType)}</td>`+
+        `<td class="st ${j.status}">${esc(j.status)}</td>`+
+        `<td>${j.pid==null?'-':j.pid}</td>`+
+        `<td>${j.runCount}</td>`+
+        `<td>${j.errorCount}</td>`+
+        `<td>${esc(j.lastInfo)}</td>`+
+        `<td>${j.startTime==null?'-':esc(j.startTime)}</td>`+
+        `<td class="ops">`+
+          `<button onclick="start('${esc(j.jobKey)}')">启动</button>`+
+          `<button class="danger" onclick="stop('${esc(j.jobKey)}')">停止</button>`+
+          `<button class="danger" onclick="del('${esc(j.jobKey)}')">删除</button>`+
+        `</td>`;
+      tr.onclick = (e)=>{ if(e.target.tagName==='BUTTON') return; selected=j.jobKey; loadJobs(); loadLog(); };
+      tb.appendChild(tr);
+    });
+    document.getElementById('status').textContent = '共 '+data.length+' 个线程';
+    if (selected) loadLog();
+  } catch(e){ document.getElementById('status').textContent='连接失败：'+e; }
+}
+
+async function start(k){ await fetch('/api/start?key='+encodeURIComponent(k),{method:'POST'}); loadJobs(); }
+async function stop(k){ await fetch('/api/stop?key='+encodeURIComponent(k),{method:'POST'}); loadJobs(); }
+async function del(k){ if(!confirm('确认删除 '+k+'？')) return; await fetch('/api/del?key='+encodeURIComponent(k),{method:'POST'}); if(selected===k) selected=null; loadJobs(); }
+async function startAll(){ await fetch('/api/startall',{method:'POST'}); loadJobs(); }
+async function stopAll(){ await fetch('/api/stopall',{method:'POST'}); loadJobs(); }
+
+async function loadLog(){
+  if(!selected){ document.getElementById('log').textContent='（点表格某一行查看该线程日志）'; document.getElementById('logKey').textContent=''; return; }
+  const r = await fetch('/api/log?key='+encodeURIComponent(selected));
+  document.getElementById('log').textContent = await r.text();
+  document.getElementById('logKey').textContent = '('+selected+')';
+}
+
+function toggleAdd(){ const f=document.getElementById('addForm'); f.style.display = f.style.display==='none'?'flex':'none'; }
+async function addJob(){
+  const body = {
+    jobKey: document.getElementById('a_key').value.trim(),
+    jobName: document.getElementById('a_name').value.trim(),
+    jobType: document.getElementById('a_type').value,
+    command: document.getElementById('a_cmd').value.trim() || null,
+    intervalSeconds: parseInt(document.getElementById('a_int').value) || 5
+  };
+  if(!body.jobKey){ alert('jobKey 必填'); return; }
+  await fetch('/api/add',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  toggleAdd(); loadJobs();
+}
+
+setInterval(loadJobs, 2000);
+loadJobs();
+</script>
+</body>
+</html>

@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>传输线地图 · 双线托盘动画演示</title>
+<style>
+  :root { --bg:#f5f8fc; --panel:#fff; --ink:#1f3b57; --muted:#718398; --line:#cbd8e6; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:"Microsoft YaHei",system-ui,sans-serif; }
+  .wrap { max-width:1180px; margin:0 auto; padding:28px 20px 40px; }
+  h1 { font-size:22px; margin:0 0 6px; }
+  .sub { color:var(--muted); font-size:13px; margin-bottom:20px; }
+  .card { background:var(--panel); border:1px solid #dce6f0; border-radius:12px; padding:20px; box-shadow:0 8px 24px rgba(31,59,87,.06); }
+  .bar { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-bottom:18px; }
+  button { border:0; border-radius:7px; padding:8px 16px; cursor:pointer; font-size:13px; background:#e8eef5; color:#294560; }
+  button.primary { background:#2d6cdf; color:#fff; }
+  button.danger { background:#e6f0ff; color:#2d6cdf; }
+  .speed { margin-left:auto; color:var(--muted); font-size:12px; }
+  .board { background:linear-gradient(180deg,#f0f6ff,#e8eff7); border:1px solid #d5e2ef; border-radius:10px; padding:18px 12px; }
+  .row { display:flex; align-items:center; gap:14px; margin:12px 0 26px; }
+  .label { width:96px; text-align:right; flex-shrink:0; }
+  .label b { display:block; font-size:15px; }
+  .label small { color:var(--muted); font-size:11px; }
+  .tail { width:80px; flex-shrink:0; color:var(--muted); font-size:12px; }
+  .track { flex:1; display:flex; gap:3px; padding:10px 5px; background:#dce5ef; border-radius:8px; box-shadow:inset 0 2px 6px rgba(31,59,87,.15); }
+  .seg { position:relative; flex:1; height:50px; border-radius:5px; border:1px solid #8ea3b8;
+         background:repeating-linear-gradient(90deg,#9fb2c5 0 8px,#b7c6d5 8px 16px); transition:.25s; }
+  .seg.passed { background:repeating-linear-gradient(90deg,#b9d8bf 0 8px,#cbe6d0 8px 16px); }
+  .seg.active { background:repeating-linear-gradient(90deg,#4caf50 0 8px,#7bd17f 8px 16px); box-shadow:0 0 16px #4caf50; }
+  .seg.active.back { background:repeating-linear-gradient(90deg,#2d8cff 0 8px,#6bb3ff 8px 16px); box-shadow:0 0 16px #2d8cff; }
+  .seg.flash { animation:blink 1s ease-out; }
+  @keyframes blink { 0%,100%{filter:brightness(1)} 35%{filter:brightness(1.8)} }
+  .seg span { position:absolute; top:2px; left:4px; font-size:10px; color:#35506b; font-weight:bold; }
+  .seg i { position:absolute; right:6px; top:14px; font-size:18px; font-style:normal; color:#5a7188; }
+  .pallet { position:absolute; bottom:5px; transform:translateX(-50%); min-width:46px; padding:3px 6px; border-radius:4px;
+            background:#fff; border:2px solid #e6a23c; color:#8a5a00; font-size:11px; font-weight:bold; text-align:center;
+            box-shadow:0 2px 6px rgba(0,0,0,.2); transition:left .6s linear; z-index:2; }
+  .lower { display:grid; grid-template-columns:1.4fr 1fr; gap:16px; margin-top:18px; }
+  .box { background:#f8fbff; border:1px solid #e1e9f2; border-radius:8px; padding:12px; }
+  .box h3 { margin:0 0 8px; font-size:13px; }
+  pre { margin:0; font-size:11px; color:#35506b; white-space:pre-wrap; word-break:break-all; max-height:150px; overflow:auto; }
+  #events div { font-size:12px; padding:4px 0; border-bottom:1px dashed #e1e9f2; color:#42566a; }
+  code { background:#eef2f7; padding:1px 4px; border-radius:3px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>传输线地图 · 去程 / 回程双线托盘动画</h1>
+  <div class="sub">每线 12 段；收到托盘位置数据后，对应段亮起，托盘按段内进度滑行。此页为免登录演示，正式页面在「总控菜单 → 传输线地图」。</div>
+  <div class="card">
+    <div class="bar">
+      <button class="primary" id="btnStart">▶ 模拟传送</button>
+      <button id="btnStop">■ 停止</button>
+      <button class="danger" id="btnStep">单步推进</button>
+      <span class="speed">数据来源：POST /wcs/action/conveyor/palletReport</span>
+    </div>
+    <div class="board" id="board"></div>
+    <div class="lower">
+      <div class="box"><h3>最近接收的数据</h3><pre id="payload">等待上报…</pre></div>
+      <div class="box"><h3>传送事件</h3><div id="events"></div></div>
+    </div>
+  </div>
+</div>
+<script>
+const SEG = 12
+const lines = [{code:'GO',name:'去程线'},{code:'BACK',name:'回程线'}]
+const board = document.getElementById('board')
+const payload = document.getElementById('payload')
+const events = document.getElementById('events')
+
+lines.forEach(l => {
+  const row = document.createElement('div'); row.className = 'row'
+  row.innerHTML = `<div class="label"><b>${l.name}</b><small>${l.code} · ${SEG} 段</small></div>
+    <div class="track" id="track-${l.code}">${Array.from({length:SEG},(_,i)=>
+      `<div class="seg ${l.code==='BACK'?'back':''}" id="seg-${l.code}-${i+1}"><span>${i+1}</span><i>${l.code==='GO'?'›':'‹'}</i></div>`).join('')}</div>
+    <div class="tail">${l.code==='GO'?'出库 →':'← 入库'}</div>`
+  board.appendChild(row)
+})
+
+let pallet = {lineCode:'GO', palletCode:'P001', segmentNo:1, progress:0, status:1, source:'PLC'}
+let timer = null
+const flashTimers = {}
+
+function log(text){
+  const d=new Date(), t=[d.getHours(),d.getMinutes(),d.getSeconds()].map(x=>String(x).padStart(2,'0')).join(':')
+  const row=document.createElement('div'); row.textContent=t+'  '+text
+  events.prepend(row); while(events.children.length>10) events.lastChild.remove()
+}
+
+function render(){
+  lines.forEach(l=>{
+    for(let n=1;n<=SEG;n++){
+      const seg=document.getElementById(`seg-${l.code}-${n}`)
+      seg.classList.toggle('active', pallet.lineCode===l.code && pallet.segmentNo===n && pallet.status===1)
+      seg.classList.toggle('passed', pallet.lineCode===l.code && pallet.segmentNo>n)
+    }
+    const track=document.getElementById('track-'+l.code)
+    track.querySelectorAll('.pallet').forEach(e=>e.remove())
+    if(pallet.lineCode===l.code){
+      const el=document.createElement('div'); el.className='pallet'; el.style.left=pallet.progress+'%'; el.textContent=pallet.palletCode
+      document.getElementById(`seg-${l.code}-${pallet.segmentNo}`).appendChild(el)
+    }
+  })
+  const k=pallet.lineCode+'-'+pallet.segmentNo
+  const seg=document.getElementById('seg-'+k)
+  seg.classList.remove('flash'); void seg.offsetWidth; seg.classList.add('flash')
+  clearTimeout(flashTimers[k]); flashTimers[k]=setTimeout(()=>seg.classList.remove('flash'),1000)
+  payload.textContent = JSON.stringify({lineCode:pallet.lineCode, palletCode:pallet.palletCode,
+    segmentNo:pallet.segmentNo, totalSegments:SEG, progress:pallet.progress,
+    direction:pallet.lineCode, taskNo:'T001', palletStatus:pallet.status, source:pallet.source}, null, 2)
+}
+
+function report(){ render(); log(`${pallet.lineCode} 线 · ${pallet.segmentNo} 段 · ${pallet.progress}%`) }
+function step(){
+  pallet.progress += 10
+  if(pallet.progress>=100){
+    pallet.progress=0; pallet.segmentNo++
+    if(pallet.segmentNo>SEG){
+      pallet.segmentNo=1
+      pallet.lineCode = pallet.lineCode==='GO' ? 'BACK' : 'GO'
+      log('托盘换线 → '+pallet.lineCode)
+    }
+  }
+  report()
+}
+document.getElementById('btnStart').onclick=()=>{ if(timer) return; timer=setInterval(step,700); log('模拟传送开始') }
+document.getElementById('btnStop').onclick=()=>{ clearInterval(timer); timer=null; log('模拟传送停止') }
+document.getElementById('btnStep').onclick=()=>{ if(timer){clearInterval(timer);timer=null} step() }
+render(); log('演示页就绪')
+</script>
+</body>
+</html>

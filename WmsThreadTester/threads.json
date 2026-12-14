@@ -1,0 +1,26 @@
+[
+  {
+    "jobKey": "ping_detect",
+    "jobName": "\u7F51\u5173\u8FDE\u901A\u6027\u68C0\u6D4B",
+    "jobType": "Detection",
+    "command": "ping -n 1 127.0.0.1",
+    "intervalSeconds": 3,
+    "enabled": true
+  },
+  {
+    "jobKey": "dir_watch",
+    "jobName": "\u76EE\u5F55\u5FC3\u8DF3\u68C0\u6D4B",
+    "jobType": "Detection",
+    "command": "",
+    "intervalSeconds": 5,
+    "enabled": true
+  },
+  {
+    "jobKey": "worker_proc",
+    "jobName": "\u5E38\u9A7B\u5DE5\u4F5C\u8FDB\u7A0B",
+    "jobType": "Process",
+    "command": "",
+    "intervalSeconds": 0,
+    "enabled": true
+  }
+]

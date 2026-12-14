@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>WCS 后台线程控制报表</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: #f0f2f5; color: #303133;
+    font-family: "Microsoft YaHei", "PingFang SC", Arial, sans-serif;
+    font-size: 13px;
+  }
+  .wrap { padding: 14px; }
+  .panel { background: #fff; border-radius: 4px; padding: 12px 16px; margin-bottom: 12px;
+           box-shadow: 0 1px 4px rgba(0,21,41,.06); }
+  .toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .toolbar .title { font-weight: bold; font-size: 15px; margin-right: 8px; }
+  .summary { margin-left: auto; color: #606266; }
+  .summary b { font-size: 17px; padding: 0 3px; }
+  button {
+    height: 30px; padding: 0 14px; border: 1px solid #dcdfe6; background: #fff;
+    color: #606266; border-radius: 3px; cursor: pointer; font-size: 13px;
+    font-family: inherit; transition: .15s;
+  }
+  button:hover { color: #409EFF; border-color: #c6e2ff; background: #ecf5ff; }
+  button.primary { background: #409EFF; border-color: #409EFF; color: #fff; }
+  button.primary:hover { background: #66b1ff; border-color: #66b1ff; color: #fff; }
+  button.success { background: #67c23a; border-color: #67c23a; color: #fff; }
+  button.success:hover { background: #85ce61; border-color: #85ce61; color: #fff; }
+  button.danger { background: #f56c6c; border-color: #f56c6c; color: #fff; }
+  button.danger:hover { background: #f78989; border-color: #f78989; color: #fff; }
+  button.mini { height: 24px; padding: 0 9px; font-size: 12px; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  .card-title { font-weight: bold; font-size: 14px; margin-bottom: 10px;
+                 border-left: 3px solid #409EFF; padding-left: 8px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  thead th {
+    background: #fafafa; color: #606266; font-weight: bold; text-align: left;
+    padding: 8px 10px; border: 1px solid #ebeef5; white-space: nowrap;
+  }
+  tbody td { padding: 7px 10px; border: 1px solid #ebeef5; vertical-align: middle; }
+  tbody tr:nth-child(even) { background: #fafcff; }
+  tbody tr:hover { background: #ecf5ff; }
+  .num { text-align: center; }
+  .tag { display: inline-block; padding: 1px 8px; border-radius: 3px; font-size: 12px; }
+  .tag-run  { background: #f0f9eb; color: #67c23a; border: 1px solid #e1f3d8; }
+  .tag-stop { background: #fef0f0; color: #f56c6c; border: 1px solid #fde2e2; }
+  .tag-err  { background: #fdf6ec; color: #e6a23c; border: 1px solid #faecd8; }
+  .info { color: #909399; word-break: break-all; white-space: pre-wrap; }
+  .mono { font-family: Consolas, Monaco, monospace; }
+  .ops { display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
+  .ops button { width: 100%; min-width: 68px; padding: 0 4px; }
+  .log-wrap { max-height: 320px; overflow: auto; }
+  .empty { text-align: center; color: #c0c4cc; padding: 22px; }
+  .toast {
+    position: fixed; top: 16px; left: 50%; transform: translateX(-50%);
+    padding: 9px 18px; border-radius: 4px; color: #fff; font-size: 13px;
+    opacity: 0; pointer-events: none; transition: opacity .25s; z-index: 999;
+    max-width: 70vw;
+  }
+  .toast.show { opacity: 1; }
+  .toast.ok  { background: #67c23a; }
+  .toast.err { background: #f56c6c; }
+  .loading { color: #909399; padding: 8px 0; }
+  .switch { display: flex; align-items: center; gap: 5px; color: #606266; cursor: pointer; }
+  .switch input { cursor: pointer; }
+  .out {
+    white-space: pre-wrap; font-family: Consolas, Monaco, monospace; font-size: 12px;
+    background: #1e1e1e; color: #d4d4d4; padding: 10px; border-radius: 4px;
+    max-height: 300px; overflow: auto; margin: 0;
+  }
+  /* ---- 弹窗 ---- */
+  .mask { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.45);
+          z-index: 1000; align-items: center; justify-content: center; }
+  .mask.show { display: flex; }
+  .dlg { background: #fff; border-radius: 5px; width: 560px; max-width: 92vw;
+         box-shadow: 0 8px 30px rgba(0,0,0,.2); }
+  .dlg-title { padding: 14px 18px; font-size: 15px; font-weight: bold;
+               border-bottom: 1px solid #ebeef5; }
+  .dlg-body { padding: 16px 18px; max-height: 66vh; overflow: auto; }
+  .dlg-foot { padding: 12px 18px; border-top: 1px solid #ebeef5;
+              display: flex; justify-content: flex-end; gap: 10px; }
+  .field { display: flex; margin-bottom: 13px; align-items: flex-start; }
+  .field > span { width: 92px; flex: 0 0 92px; text-align: right; padding-right: 10px;
+                  color: #606266; line-height: 32px; }
+  .field > span em { color: #f56c6c; font-style: normal; }
+  .field input, .field select, .field textarea {
+    flex: 1; border: 1px solid #dcdfe6; border-radius: 3px; padding: 7px 9px;
+    font-size: 13px; font-family: inherit; color: #303133; background: #fff; outline: none;
+  }
+  .field input:focus, .field select:focus, .field textarea:focus {
+    border-color: #409EFF;
+  }
+  .field textarea { resize: vertical; font-family: Consolas, Monaco, monospace; font-size: 12px; }
+  .dlg-hint { color: #909399; font-size: 12px; background: #f4f4f5;
+              padding: 8px 10px; border-radius: 3px; margin-left: 102px; }
+  #autoStartRow { margin-bottom: 4px; }
+  #autoStartRow .switch { line-height: 32px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <!-- 顶部工具栏 -->
+  <div class="panel">
+    <div class="toolbar">
+      <span class="title">⚙️ 后台线程控制</span>
+      <button class="success" id="btnStartAll">启动所有</button>
+      <button class="danger" id="btnStopAll">停止所有</button>
+      <button class="primary" id="btnRefresh">刷新</button>
+      <button class="primary" id="btnCreate">＋ 新增线程</button>
+      <label class="switch"><input type="checkbox" id="autoRefresh" checked>自动刷新(3s)</label>
+      <span class="summary">
+        总计 <b id="sumTotal">0</b> 个线程，运行中 <b style="color:#67c23a" id="sumRunning">0</b>，已停止 <b style="color:#f56c6c" id="sumStopped">0</b>
+      </span>
+    </div>
+  </div>
+
+  <!-- 线程状态报表 -->
+  <div class="panel">
+    <div class="card-title">后台线程状态报表</div>
+    <div id="jobsLoading" class="loading">加载中…</div>
+    <div id="jobsBox" style="display:none">
+      <table>
+        <thead>
+          <tr>
+            <th class="num" style="width:42px">#</th>
+            <th style="width:130px">任务标识</th>
+            <th style="width:150px">任务名称</th>
+            <th style="width:150px">备注</th>
+            <th class="num" style="width:66px">类型</th>
+            <th style="width:200px">执行命令</th>
+            <th class="num" style="width:78px">状态</th>
+            <th class="num" style="width:80px">PID</th>
+            <th class="num" style="width:78px">执行次数</th>
+            <th style="width:150px">启动时间</th>
+            <th style="width:150px">最近执行</th>
+            <th style="width:150px">停止时间</th>
+            <th style="min-width:260px">最近运行情况</th>
+            <th class="num" style="width:100px">操作</th>
+          </tr>
+        </thead>
+        <tbody id="jobsBody"></tbody>
+      </table>
+    </div>
+    <div id="jobsEmpty" class="empty" style="display:none">暂无线程数据</div>
+  </div>
+
+  <!-- 操作流水 -->
+  <div class="panel">
+    <div class="card-title">线程操作记录</div>
+    <div class="log-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th class="num" style="width:42px">#</th>
+            <th style="width:150px">任务名称</th>
+            <th class="num" style="width:88px">动作</th>
+            <th>信息</th>
+            <th style="width:150px">操作时间</th>
+          </tr>
+        </thead>
+        <tbody id="logsBody"></tbody>
+      </table>
+    </div>
+    <div id="logsEmpty" class="empty" style="display:none">暂无操作记录</div>
+  </div>
+
+  <!-- 线程输出 -->
+  <div class="panel">
+    <div class="card-title">线程进程输出（最近 50 行）</div>
+    <div class="toolbar" style="margin-bottom:8px">
+      <select id="outKey" style="height:30px;border:1px solid #dcdfe6;border-radius:3px;padding:0 8px;font-family:inherit;"></select>
+      <button id="btnOut">查看输出</button>
+    </div>
+    <pre class="out" id="outBox">（选择线程后点击「查看输出」）</pre>
+  </div>
+
+</div>
+
+<!-- 新增/编辑线程弹窗 -->
+<div class="mask" id="dlgMask">
+  <div class="dlg">
+    <div class="dlg-title" id="dlgTitle">新增线程</div>
+    <div class="dlg-body">
+      <label class="field">
+        <span>线程标识 <em>*</em></span>
+        <input id="fKey" placeholder="如 my_task_01，仅限字母数字下划线中划线" maxlength="64">
+      </label>
+      <label class="field">
+        <span>任务名称 <em>*</em></span>
+        <input id="fName" placeholder="如 我的采集任务" maxlength="128">
+      </label>
+      <label class="field">
+        <span>类型</span>
+        <select id="fType">
+          <option value="While">While（循环执行）</option>
+          <option value="Timer">Timer（定时执行）</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>备注</span>
+        <input id="fRemark" placeholder="选填" maxlength="255">
+      </label>
+      <label class="field">
+        <span>执行命令</span>
+        <textarea id="fCmd" rows="3" placeholder="留空则使用内置心跳脚本&#10;示例：python D:\wms\collector.py --key {jobKey}&#10;支持占位符 {jobKey} 和 {jobName}"></textarea>
+      </label>
+      <label class="field" id="autoStartRow">
+        <span>&nbsp;</span>
+        <label class="switch"><input type="checkbox" id="fAutoStart"> 创建后立即启动</label>
+      </label>
+      <div class="dlg-hint">说明：执行命令通过 cmd /c 运行，工作目录为后端服务所在目录。</div>
+    </div>
+    <div class="dlg-foot">
+      <button id="dlgCancel">取消</button>
+      <button class="primary" id="dlgOk">确定</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const API = 'http://localhost:9090';
+const $ = id => document.getElementById(id);
+
+function toast(msg, type) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.className = 'toast show ' + (type === 'err' ? 'err' : 'ok');
+  clearTimeout(t._timer);
+  t._timer = setTimeout(() => { t.className = 'toast ' + (type === 'err' ? 'err' : 'ok'); }, 3200);
+}
+
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c =>
+    ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+}
+
+function fmt(v) {
+  if (!v) return '—';
+  if (Array.isArray(v)) {
+    const p = n => (n < 10 ? '0' + n : n);
+    return v[0] + '-' + p(v[1]) + '-' + p(v[2]) + ' ' + p(v[3]) + ':' + p(v[4]) + ':' + p(v[5] || 0);
+  }
+  return String(v).replace('T', ' ');
+}
+
+function request(url, opts) {
+  return fetch(API + url, opts).then(r => {
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return r.json();
+  });
+}
+
+/* ---------------- 线程报表 ---------------- */
+let currentJobs = [];
+
+function loadJobs() {
+  return request('/thread/jobs')
+    .then(res => {
+      if (res.code !== 200) throw new Error(res.msg || '返回码异常');
+      currentJobs = res.rows || [];
+      const s = res.summary || {};
+      $('sumTotal').textContent = s.total || 0;
+      $('sumRunning').textContent = s.running || 0;
+      $('sumStopped').textContent = s.stopped || 0;
+
+      const body = $('jobsBody');
+      body.innerHTML = currentJobs.map((r, i) => {
+        const running = r.status === 'RUNNING';
+        const err = (r.errorCount || 0) > 0;
+        const statusTag = running
+          ? '<span class="tag tag-run">运行中</span>'
+          : (err ? '<span class="tag tag-err">已停止</span>' : '<span class="tag tag-stop">已停止</span>');
+        return '<tr>' +
+          '<td class="num">' + (i + 1) + '</td>' +
+          '<td class="mono">' + esc(r.jobKey) + '</td>' +
+          '<td>' + esc(r.jobName) + '</td>' +
+          '<td>' + esc(r.remark) + '</td>' +
+          '<td class="num">' + esc(r.jobType) + '</td>' +
+          '<td class="mono info" style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + esc(r.execCmd || '（内置心跳脚本）') + '">' + esc(r.execCmd || '（内置心跳脚本）') + '</td>' +
+          '<td class="num">' + statusTag + '</td>' +
+          '<td class="num mono">' + (r.pid ? esc(r.pid) : '—') + '</td>' +
+          '<td class="num">' + (r.runCount || 0) + '</td>' +
+          '<td class="mono">' + fmt(r.startTime) + '</td>' +
+          '<td class="mono">' + fmt(r.lastRunTime) + '</td>' +
+          '<td class="mono">' + fmt(r.stopTime) + '</td>' +
+          '<td class="info">' + esc(r.lastInfo || '—') + '</td>' +
+          '<td class="num"><div class="ops">' +
+            '<button class="mini success" data-act="start" data-key="' + esc(r.jobKey) + '"' + (running ? ' disabled' : '') + '>启动</button>' +
+            '<button class="mini danger"  data-act="stop"  data-key="' + esc(r.jobKey) + '"' + (running ? '' : ' disabled') + '>停止</button>' +
+            '<button class="mini" data-act="out" data-key="' + esc(r.jobKey) + '">输出</button>' +
+            '<button class="mini" data-act="edit" data-key="' + esc(r.jobKey) + '">编辑</button>' +
+            '<button class="mini danger" data-act="del" data-key="' + esc(r.jobKey) + '">删除</button>' +
+          '</div></td>' +
+        '</tr>';
+      }).join('');
+
+      $('jobsLoading').style.display = 'none';
+      $('jobsBox').style.display = currentJobs.length ? '' : 'none';
+      $('jobsEmpty').style.display = currentJobs.length ? 'none' : '';
+      refreshOutSelect();
+    })
+    .catch(err => {
+      $('jobsLoading').style.display = 'none';
+      $('jobsBox').style.display = 'none';
+      $('jobsEmpty').style.display = '';
+      $('jobsEmpty').textContent = '获取状态失败：' + err.message + '（请确认后端 9090 已启动）';
+    });
+}
+
+/* ---------------- 操作流水 ---------------- */
+function loadLogs() {
+  return request('/thread/logs?limit=50')
+    .then(res => {
+      const rows = res.rows || [];
+      $('logsBody').innerHTML = rows.map((r, i) => {
+        const act = r.action === 'START' ? '启动' : (r.action === 'STOP' ? '停止' : '异常');
+        const cls = r.action === 'START' ? 'tag-run' : (r.action === 'STOP' ? 'tag-stop' : 'tag-err');
+        return '<tr>' +
+          '<td class="num">' + (i + 1) + '</td>' +
+          '<td>' + esc(r.jobName) + '</td>' +
+          '<td class="num"><span class="tag ' + cls + '">' + act + '</span></td>' +
+          '<td class="info">' + esc(r.info) + '</td>' +
+          '<td class="mono">' + fmt(r.createTime) + '</td>' +
+        '</tr>';
+      }).join('');
+      $('logsEmpty').style.display = rows.length ? 'none' : '';
+    })
+    .catch(() => { /* 静默 */ });
+}
+
+/* ---------------- 进程输出 ---------------- */
+function refreshOutSelect() {
+  const sel = $('outKey');
+  const cur = sel.value;
+  sel.innerHTML = currentJobs.map(r => '<option value="' + esc(r.jobKey) + '">' + esc(r.jobName) + ' (' + esc(r.jobKey) + ')</option>').join('');
+  if (cur) sel.value = cur;
+}
+
+function loadOutput() {
+  const key = $('outKey').value;
+  if (!key) { toast('请先选择线程', 'err'); return; }
+  request('/thread/output?jobKey=' + encodeURIComponent(key) + '&lines=50')
+    .then(res => {
+      const rows = res.rows || [];
+      $('outBox').textContent = rows.length ? rows.join('\n') : '（该线程暂无输出）';
+    })
+    .catch(e => toast('读取输出失败：' + e.message, 'err'));
+}
+
+/* ---------------- 操作 ---------------- */
+function post(url, body, okMsg) {
+  return request(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body || {})
+  }).then(res => {
+    if (res.code !== 200) {
+      toast(res.msg || '操作失败', 'err');
+      throw new Error(res.msg || '操作失败');
+    }
+    toast(res.msg || okMsg, 'ok');
+    return res;
+  }).catch(e => {
+    if (!e || !e.message) toast('请求失败，请确认后端已启动', 'err');
+    throw e;
+  }).finally(() => { loadJobs(); loadLogs(); });
+}
+
+$('jobsBody').addEventListener('click', ev => {
+  const btn = ev.target.closest('button[data-act]');
+  if (!btn || btn.disabled) return;
+  const key = btn.dataset.key;
+  const act = btn.dataset.act;
+  if (act === 'start') post('/thread/start', { jobKey: key }, '已启动');
+  else if (act === 'stop') post('/thread/stop', { jobKey: key }, '已停止');
+  else if (act === 'out') { $('outKey').value = key; loadOutput(); }
+  else if (act === 'edit') openDialog('edit', key);
+  else if (act === 'del') {
+    const row = currentJobs.find(r => r.jobKey === key);
+    const nm = row ? row.jobName : key;
+    if (confirm('确定删除线程 [' + key + '] ' + nm + ' 吗？\n若该线程正在运行，其进程会被一并强制关闭。')) {
+      post('/thread/delete', { jobKey: key }, '已删除');
+    }
+  }
+});
+
+/* ---------------- 新增/编辑弹窗 ---------------- */
+let dlgMode = 'create';
+
+function openDialog(mode, key) {
+  dlgMode = mode;
+  $('dlgMask').classList.add('show');
+  if (mode === 'edit') {
+    const r = currentJobs.find(x => x.jobKey === key) || {};
+    $('dlgTitle').textContent = '编辑线程 — ' + key;
+    $('fKey').value = r.jobKey || '';
+    $('fKey').disabled = true;
+    $('fName').value = r.jobName || '';
+    $('fType').value = r.jobType || 'While';
+    $('fRemark').value = r.remark || '';
+    $('fCmd').value = r.execCmd || '';
+    $('autoStartRow').style.display = 'none';
+  } else {
+    $('dlgTitle').textContent = '新增线程';
+    $('fKey').value = '';
+    $('fKey').disabled = false;
+    $('fName').value = '';
+    $('fType').value = 'While';
+    $('fRemark').value = '';
+    $('fCmd').value = '';
+    $('autoStartRow').style.display = '';
+    $('fAutoStart').checked = false;
+  }
+  setTimeout(() => (mode === 'edit' ? $('fName') : $('fKey')).focus(), 30);
+}
+
+function closeDialog() {
+  $('dlgMask').classList.remove('show');
+}
+
+$('btnCreate').addEventListener('click', () => openDialog('create'));
+$('dlgCancel').addEventListener('click', closeDialog);
+$('dlgMask').addEventListener('click', ev => { if (ev.target === $('dlgMask')) closeDialog(); });
+
+$('dlgOk').addEventListener('click', () => {
+  const key = $('fKey').value.trim();
+  const name = $('fName').value.trim();
+  if (!key) { toast('请填写线程标识', 'err'); $('fKey').focus(); return; }
+  if (!name) { toast('请填写任务名称', 'err'); $('fName').focus(); return; }
+  const body = {
+    jobKey: key,
+    jobName: name,
+    jobType: $('fType').value,
+    remark: $('fRemark').value.trim(),
+    execCmd: $('fCmd').value.trim()
+  };
+  if (dlgMode === 'edit') {
+    post('/thread/update', body, '已更新').then(() => closeDialog()).catch(() => {});
+  } else {
+    body.autoStart = $('fAutoStart').checked;
+    post('/thread/create', body, '已创建').then(() => closeDialog()).catch(() => {});
+  }
+});
+
+$('btnStartAll').addEventListener('click', () => post('/thread/startAll', {}, '已启动全部'));
+$('btnStopAll').addEventListener('click', () => post('/thread/stopAll', {}, '已停止全部'));
+$('btnRefresh').addEventListener('click', () => { loadJobs(); loadLogs(); });
+$('btnOut').addEventListener('click', loadOutput);
+
+let timer = setInterval(() => {
+  if ($('autoRefresh').checked) { loadJobs(); loadLogs(); }
+}, 3000);
+
+loadJobs();
+loadLogs();
+</script>
+</body>
+</html>

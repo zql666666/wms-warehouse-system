@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>任务执行状态监控报表</title>
+    <script src="https://cdn.jsdelivr.net/npm/vue@2.7.14/dist/vue.js"></script>
+    <link rel="stylesheet" href="https://unpkg.com/element-ui/lib/theme-chalk/index.css">
+    <script src="https://unpkg.com/element-ui/lib/index.js"></script>
+</head>
+<body>
+<div id="app" style="padding: 20px;">
+    <h2>📊 任务执行状态监控报表</h2>
+
+    <el-form :inline="true" :model="queryParams" style="margin-bottom: 20px;">
+        <el-form-item label="任务号">
+            <el-input v-model="queryParams.taskNo" placeholder="请输入任务号" clearable></el-input>
+        </el-form-item>
+        <el-form-item label="任务类型">
+            <el-select v-model="queryParams.taskType" placeholder="全部" clearable>
+                <el-option label="入库任务" :value="1"></el-option>
+                <el-option label="出库任务" :value="2"></el-option>
+                <el-option label="移库任务" :value="3"></el-option>
+            </el-select>
+        </el-form-item>
+        <el-form-item>
+            <el-button type="primary" @click="getList">🔍 查询</el-button>
+            <el-button @click="resetQuery">重置</el-button>
+        </el-form-item>
+    </el-form>
+
+    <!-- 表格开始 -->
+    <el-table :data="tableData" border style="width: 100%">
+        <el-table-column prop="taskNo" label="任务号" width="120"></el-table-column>
+        <el-table-column prop="palletCode" label="托盘号" width="100"></el-table-column>
+        
+        <el-table-column label="机器类型" width="150">
+            <template slot-scope="scope">
+                <span v-if="scope.row.taskType === 1">输送线/四向车 (入库)</span>
+                <span v-else-if="scope.row.taskType === 2">提升机/四向车 (出库)</span>
+                <span v-else-if="scope.row.taskType === 3">四向车 (移库)</span>
+            </template>
+        </el-table-column>
+        
+        <el-table-column label="当前状态" width="150">
+            <template slot-scope="scope">
+                <el-tag v-if="scope.row.status && scope.row.status.includes('完成')" type="success">{{ scope.row.status }}</el-tag>
+                <el-tag v-else-if="scope.row.status && scope.row.status.includes('失败')" type="danger">{{ scope.row.status }}</el-tag>
+                <el-tag v-else-if="scope.row.status && scope.row.status.includes('创建')" type="info">{{ scope.row.status }}</el-tag>
+                <el-tag v-else type="warning">{{ scope.row.status }}</el-tag>
+            </template>
+        </el-table-column>
+
+        <!-- 这里修复了位置信息的显示，直接用数据库返回的字段拼接 -->
+        <el-table-column label="起点位置(排-列-层)" width="150">
+            <template slot-scope="scope">
+                {{ scope.row.sourceRow }}-{{ scope.row.sourceCol }}-{{ scope.row.sourceLevel }}
+            </template>
+        </el-table-column>
+        <el-table-column label="目标位置(排-列-层)" width="150">
+            <template slot-scope="scope">
+                {{ scope.row.targetRow }}-{{ scope.row.targetCol }}-{{ scope.row.targetLevel }}
+            </template>
+        </el-table-column>
+
+        <!-- 根据不同任务类型，显示不同机器的操作按钮 -->
+        <el-table-column label="操作" min-width="350">
+            <template slot-scope="scope">
+                <!-- 1. 入库任务（输送线 / 四向车） -->
+                <template v-if="scope.row.taskType === 1">
+                    <el-button size="mini" type="info" @click="sendCmd(scope.row, '启动输送线')">启动输送线</el-button>
+                    <el-button size="mini" type="primary" @click="sendCmd(scope.row, '启动四向车')">启动四向车</el-button>
+                    <el-button size="mini" type="success" @click="sendCmd(scope.row, '完成入库')">完成入库</el-button>
+                </template>
+
+                <!-- 2. 出库任务（提升机 / 四向车） -->
+                <template v-else-if="scope.row.taskType === 2">
+                    <el-button size="mini" type="info" @click="sendCmd(scope.row, '启动提升机')">启动提升机</el-button>
+                    <el-button size="mini" type="primary" @click="sendCmd(scope.row, '启动四向车')">启动四向车</el-button>
+                    <el-button size="mini" type="success" @click="sendCmd(scope.row, '完成出库')">完成出库</el-button>
+                </template>
+
+                <!-- 3. 移库任务（四向车） -->
+                <template v-else-if="scope.row.taskType === 3">
+                    <el-button size="mini" type="primary" @click="sendCmd(scope.row, '启动四向车')">启动四向车</el-button>
+                    <el-button size="mini" type="success" @click="sendCmd(scope.row, '完成移库')">完成移库</el-button>
+                    <el-button size="mini" type="danger" @click="sendCmd(scope.row, '上报失败')">上报失败</el-button>
+                </template>
+
+                <!-- 通用操作 -->
+                <el-button size="mini" type="danger" @click="sendCmd(scope.row, '强制取消')">强制取消</el-button>
+            </template>
+        </el-table-column>
+    </el-table>
+    <!-- 表格结束 -->
+
+</div>
+
+<script>
+    new Vue({
+        el: '#app',
+        data() {
+            return {
+                queryParams: { taskNo: '', taskType: null },
+                tableData: []
+            };
+        },
+        created() {
+            this.getList();
+        },
+        methods: {
+            getList() {
+                let url = `/task/report/list?taskNo=${this.queryParams.taskNo || ''}`;
+                if (this.queryParams.taskType !== null) {
+                    url += `&taskType=${this.queryParams.taskType}`;
+                }
+                fetch(url)
+                    .then(res => res.json())
+                    .then(res => {
+                        if (res.code === 200) this.tableData = res.rows;
+                    });
+            },
+            resetQuery() {
+                this.queryParams = { taskNo: '', taskType: null };
+                this.getList();
+            },
+            sendCmd(row, command) {
+                fetch(`/task/report/command/${row.id}?command=${command}`, { method: 'POST' })
+                    .then(res => res.json())
+                    .then(res => {
+                        this.$message.success(res.msg);
+                        this.getList();
+                    });
+            }
+        }
+    });
+</script>
+</body>
+</html>
